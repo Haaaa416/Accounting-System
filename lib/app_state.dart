@@ -4,6 +4,7 @@ import 'cloud/supabase_cloud.dart';
 import 'cloud/sync_service.dart';
 import 'data/database.dart';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 /// 整個 App 共用的資料庫（在 main() 裡建立）
 late final AppDatabase db;
 
