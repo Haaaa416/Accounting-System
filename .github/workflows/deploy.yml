@@ -47,7 +47,7 @@ jobs:
           --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
       - name: 確認 Web 版需要的資料庫檔案存在
         run: test -f build/web/sqlite3.wasm && test -f build/web/drift_worker.js
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: build/web
 
