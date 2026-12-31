@@ -63,5 +63,5 @@ jobs:
           PGHOST: localhost
           PGUSER: postgres
           PGPASSWORD: postgres
-        run: ./supabase/tests/run_tests.sh
+        run: bash supabase/tests/run_tests.sh
 
