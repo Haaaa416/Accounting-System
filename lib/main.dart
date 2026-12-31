@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'app_state.dart';
+import 'cloud/supabase_cloud.dart';
+import 'cloud/sync_service.dart';
 import 'data/database.dart';
 import 'pages/shell_page.dart';
 import 'theme.dart';
@@ -19,10 +21,33 @@ Future<void> main() async {
       'system' => ThemeMode.system,
       _ => ThemeMode.dark,
     };
-    // 補記到期的固定收支
+  } catch (e, st) {
+    debugPrint('讀取設定失敗：$e\n$st');
+  }
+
+  // 雲端（有設定才會啟用）。連不上網路也不影響本機使用。
+  try {
+    final c = await SupabaseCloud.init();
+    if (c != null) {
+      cloud = c;
+      syncService = SyncService(db: db, api: c, deviceName: deviceName);
+      c.authChanges.listen((_) => refreshSession());
+      await refreshSession();
+      // 先拿其他裝置的修改（最多等 5 秒，沒網路就先用本機資料）
+      if (c.user != null) {
+        await syncService!.sync().timeout(const Duration(seconds: 5),
+            onTimeout: () => SyncOutcome.failed);
+      }
+    }
+  } catch (e, st) {
+    debugPrint('雲端初始化失敗：$e\n$st');
+  }
+
+  // 補記到期的固定收支（在同步之後，避免兩台裝置各補一次）
+  try {
     await db.runRecurring();
   } catch (e, st) {
-    debugPrint('啟動時發生錯誤：$e\n$st');
+    debugPrint('固定收支補記失敗：$e\n$st');
   }
 
   runApp(const LedgerApp());

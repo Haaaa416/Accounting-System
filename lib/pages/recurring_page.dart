@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../app_state.dart';
 import '../data/database.dart';
+import '../logic/recurring_dates.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
@@ -132,7 +133,7 @@ class _RecurringPageState extends State<RecurringPage> {
         title: Text(note ?? v.category.name,
             style: const TextStyle(fontWeight: FontWeight.w600)),
         subtitle: Text([
-          '每月 ${r.dayOfMonth} 日',
+          r.dayOfMonth >= 29 ? '每月 ${r.dayOfMonth} 日（短月記在月底）' : '每月 ${r.dayOfMonth} 日',
           if (note != null) v.category.name,
           if (account != null) account.name,
           if (!r.active) '已暫停',
@@ -182,7 +183,7 @@ class _EditRecurringPageState extends State<EditRecurringPage> {
     _accountId = r?.accountId;
     _accountInitialized = v != null;
     final now = DateTime.now();
-    _day = r?.dayOfMonth ?? (now.day > 28 ? 28 : now.day);
+    _day = r?.dayOfMonth ?? now.day;
     _startDate = r?.startDate ?? DateTime(now.year, now.month, now.day);
     _active = r?.active ?? true;
   }
@@ -219,6 +220,29 @@ class _EditRecurringPageState extends State<EditRecurringPage> {
     final note = noteText.isEmpty ? null : noteText;
 
     final existing = widget.existing?.recurring;
+
+    // 開始日期在過去的話，先告訴使用者會補記幾筆
+    if (_active) {
+      final pending = dueDates(
+        start: _startDate,
+        dayOfMonth: _day,
+        lastRun: existing?.lastRun,
+        today: DateTime.now(),
+      );
+      if (pending.length > 1) {
+        final ok = await confirmDialog(
+          context,
+          '要補記 ${pending.length} 筆嗎？',
+          message: '從 ${formatDate(pending.first)} 到 '
+              '${formatDate(pending.last)}，每月會各記一筆 '
+              '${formatMoney(amount)}。\n'
+              '如果不想補記，請把開始日期改成今天。',
+          confirmText: '補記',
+        );
+        if (!ok || !mounted) return;
+      }
+    }
+
     if (existing == null) {
       await db.addRecurring(RecurringsCompanion.insert(
         amount: amount,
@@ -355,8 +379,11 @@ class _EditRecurringPageState extends State<EditRecurringPage> {
                           value: _day,
                           underline: const SizedBox.shrink(),
                           items: [
-                            for (var d = 1; d <= 28; d++)
-                              DropdownMenuItem(value: d, child: Text('$d 日')),
+                            for (var d = 1; d <= 31; d++)
+                              DropdownMenuItem(
+                                value: d,
+                                child: Text(d == 31 ? '31 日（月底）' : '$d 日'),
+                              ),
                           ],
                           onChanged: (v) {
                             if (v != null) setState(() => _day = v);

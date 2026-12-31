@@ -5,7 +5,7 @@
     "theme_color": "#0B0E13",
     "start_url": ".",
     "display": "standalone",
-    "description": "A new Flutter project.",
+    "description": "個人記帳 App：收支、轉帳、帳戶、預算、欠款與加密備份，資料只存在本機。",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
@@ -31,5 +31,8 @@
             "type": "image/png",
             "purpose": "maskable"
         }
-    ]
+    ],
+    "lang": "zh-Hant-TW",
+    "id": "./",
+    "scope": "./"
 }

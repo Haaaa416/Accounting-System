@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
+import '../app_state.dart';
 import 'accounts_page.dart';
 import 'debts_page.dart';
 import 'home_page.dart';
@@ -16,6 +19,33 @@ class ShellPage extends StatefulWidget {
 
 class _ShellPageState extends State<ShellPage> {
   int _index = 0;
+  late final AppLifecycleListener _lifecycle;
+  late final Timer _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    // 固定收支：回到 App 時和每小時檢查一次，不用重開 App 也會補記
+    _lifecycle = AppLifecycleListener(onResume: _runRecurring);
+    _timer = Timer.periodic(const Duration(hours: 1), (_) => _runRecurring());
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _timer.cancel();
+    super.dispose();
+  }
+
+  Future<void> _runRecurring() async {
+    try {
+      // 先拿其他裝置的修改，再補記固定收支，避免兩台裝置各補一次
+      await syncService?.sync();
+      await db.runRecurring();
+    } catch (e) {
+      debugPrint('固定收支補記失敗：$e');
+    }
+  }
 
   static const _pages = [
     HomePage(),

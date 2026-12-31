@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:js_interop';
 
+import 'package:flutter/widgets.dart';
 import 'package:web/web.dart' as web;
 
 /// 開啟瀏覽器的選檔視窗，回傳檔案文字內容；按取消回傳 null
-Future<String?> pickTextFile(List<String> extensions) {
+Future<String?> pickTextFile(BuildContext context, List<String> extensions) {
   final completer = Completer<String?>();
   final input = web.HTMLInputElement()
     ..type = 'file'
@@ -14,6 +15,13 @@ Future<String?> pickTextFile(List<String> extensions) {
     final file = input.files?.item(0);
     if (file == null) {
       if (!completer.isCompleted) completer.complete(null);
+      return;
+    }
+    // 備份檔不應該太大，避免誤選大型檔案把瀏覽器卡住
+    if (file.size > 50 * 1024 * 1024) {
+      if (!completer.isCompleted) {
+        completer.completeError(const FormatException('檔案太大（超過 50 MB）'));
+      }
       return;
     }
     file.text().toDart.then(

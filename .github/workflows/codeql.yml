@@ -1,0 +1,39 @@
+# CodeQL 安全掃描。
+# 注意：CodeQL 目前不支援 Dart，所以掃描的是 GitHub Actions 設定檔
+# 和 web/ 裡的 JavaScript（啟動程式、Service Worker）。
+# Dart 程式碼的品質由 CI 的 flutter analyze 和測試把關。
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, javascript-typescript]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"

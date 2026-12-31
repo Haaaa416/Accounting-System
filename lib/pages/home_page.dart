@@ -2,13 +2,17 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../data/database.dart';
+import '../data/ledger_item.dart';
+import '../logic/budget.dart';
 import '../theme.dart';
 import '../utils/format.dart';
+import '../widgets/backup_flows.dart';
 import '../widgets/common.dart';
+import 'account_page.dart';
 import 'edit_entry_page.dart';
 import 'search_page.dart';
 
-/// 明細：每月收支、預算提醒、依日期分組的紀錄
+/// 明細：每月收支、預算提醒、備份提醒、依日期分組的紀錄
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
 
@@ -18,7 +22,8 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   late DateTime _month;
-  late Stream<List<EntryView>> _stream;
+  late Stream<List<EntryView>> _entries;
+  late Stream<List<TransferView>> _transfers;
 
   @override
   void initState() {
@@ -29,15 +34,42 @@ class _HomePageState extends State<HomePage> {
 
   void _setMonth(DateTime m, {bool notify = true}) {
     _month = m;
-    _stream = db.watchEntriesInMonth(m);
+    _entries = db.watchEntriesInMonth(m);
+    _transfers = db.watchTransfersInMonth(m);
     if (notify) setState(() {});
   }
 
-  void _openEditor([EntryView? existing]) {
+  void _openEntry([EntryView? existing]) {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => EditEntryPage(existing: existing)),
     );
+  }
+
+  void _openTransfer(TransferView existing) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+          builder: (_) => EditEntryPage(existingTransfer: existing)),
+    );
+  }
+
+  /// 刪除後顯示「復原」，不用先跳確認視窗
+  Future<void> _delete(LedgerItem item) async {
+    switch (item) {
+      case EntryItem(:final view):
+        final entry = view.entry;
+        await db.deleteEntry(entry.id);
+        if (!mounted) return;
+        showSnack(context, '已刪除「${view.category.name}」',
+            actionLabel: '復原', onAction: () => db.restoreEntry(entry));
+      case TransferItem(:final view):
+        final transfer = view.transfer;
+        await db.deleteTransfer(transfer.id);
+        if (!mounted) return;
+        showSnack(context, '已刪除轉帳',
+            actionLabel: '復原', onAction: () => db.restoreTransfer(transfer));
+    }
   }
 
   @override
@@ -58,58 +90,65 @@ class _HomePageState extends State<HomePage> {
         ],
       ),
       body: StreamBuilder<List<EntryView>>(
-        stream: _stream,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return Center(child: Text('讀取失敗：${snapshot.error}'));
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final items = snapshot.data!;
-
-          var income = 0;
-          var expense = 0;
-          for (final v in items) {
-            if (v.isIncome) {
-              income += v.entry.amount;
-            } else {
-              expense += v.entry.amount;
+        stream: _entries,
+        builder: (context, entrySnap) => StreamBuilder<List<TransferView>>(
+          stream: _transfers,
+          builder: (context, transferSnap) {
+            final error = entrySnap.error ?? transferSnap.error;
+            if (error != null) {
+              return Center(child: Text('讀取失敗：$error'));
             }
-          }
+            if (!entrySnap.hasData || !transferSnap.hasData) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            final entries = entrySnap.data!;
+            final income = totalIncome(entries);
+            final expense = totalExpense(entries);
 
-          // 依日期分組（已經是新到舊排序）
-          final groups = <DateTime, List<EntryView>>{};
-          for (final v in items) {
-            final d = v.entry.date;
-            groups.putIfAbsent(DateTime(d.year, d.month, d.day), () => []).add(v);
-          }
+            final items = <LedgerItem>[
+              for (final v in entries) EntryItem(v),
+              for (final t in transferSnap.data!) TransferItem(t),
+            ]..sort(compareLedgerItems);
 
-          return ListView(
-            padding: const EdgeInsets.only(bottom: 110),
-            children: [
-              MonthSwitcher(month: _month, onChanged: _setMonth),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: _HeroCard(month: _month, income: income, expense: expense),
-              ),
-              _BudgetSection(items: items, expense: expense),
-              if (items.isEmpty)
-                const EmptyHint('這個月還沒有紀錄，按右下角開始記帳')
-              else
-                for (final g in groups.entries)
-                  _DayGroup(
-                    day: g.key,
-                    items: g.value,
-                    onTap: _openEditor,
-                  ),
-            ],
-          );
-        },
+            final groups = <DateTime, List<LedgerItem>>{};
+            for (final it in items) {
+              final d = it.date;
+              groups
+                  .putIfAbsent(DateTime(d.year, d.month, d.day), () => [])
+                  .add(it);
+            }
+
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 110),
+              children: [
+                MonthSwitcher(month: _month, onChanged: _setMonth),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: _HeroCard(
+                      month: _month, income: income, expense: expense),
+                ),
+                const SyncBanner(),
+                BackupReminder(hasData: items.isNotEmpty),
+                _BudgetSection(entries: entries, expense: expense),
+                if (items.isEmpty)
+                  const EmptyHint('這個月還沒有紀錄，按右下角開始記帳')
+                else
+                  for (final g in groups.entries)
+                    _DayGroup(
+                      day: g.key,
+                      items: g.value,
+                      onTapEntry: _openEntry,
+                      onTapTransfer: _openTransfer,
+                      onDelete: _delete,
+                    ),
+              ],
+            );
+          },
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         heroTag: 'fab-home',
-        onPressed: () => _openEditor(),
+        onPressed: () => _openEntry(),
         icon: const Icon(Icons.add_rounded),
         label: const Text('記一筆',
             style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
@@ -133,7 +172,6 @@ class _HeroCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dark = isDark(context);
     final balance = income - expense;
 
     Widget mini(String label, Widget value) => Column(
@@ -148,17 +186,7 @@ class _HeroCard extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.fromLTRB(22, 20, 22, 20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: dark
-              ? const [Color(0xFF2B2416), Color(0xFF141922)]
-              : const [Color(0xFFFFF3D6), Colors.white],
-        ),
-        border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
-      ),
+      decoration: heroDecoration(context),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -181,7 +209,8 @@ class _HeroCard extends StatelessWidget {
                 child: mini(
                   '結餘',
                   MoneyText(balance,
-                      color: balance < 0 ? expenseColor(context) : scheme.primary,
+                      color:
+                          balance < 0 ? expenseColor(context) : scheme.primary,
                       fontSize: 17),
                 ),
               ),
@@ -195,9 +224,9 @@ class _HeroCard extends StatelessWidget {
 
 /// 預算進度與超支提醒（沒有設定預算時不顯示）
 class _BudgetSection extends StatefulWidget {
-  const _BudgetSection({required this.items, required this.expense});
+  const _BudgetSection({required this.entries, required this.expense});
 
-  final List<EntryView> items;
+  final List<EntryView> entries;
   final int expense;
 
   @override
@@ -217,34 +246,21 @@ class _BudgetSectionState extends State<_BudgetSection> {
         return StreamBuilder<List<TxCategory>>(
           stream: _catStream,
           builder: (context, catSnap) {
-            final cats = catSnap.data ?? const <TxCategory>[];
-
-            // 各分類本月花費
-            final spentByCat = <int, int>{};
-            for (final v in widget.items.where((v) => !v.isIncome)) {
-              spentByCat[v.category.id] =
-                  (spentByCat[v.category.id] ?? 0) + v.entry.amount;
+            final over = overBudget(catSnap.data ?? const <TxCategory>[],
+                spentByCategory(widget.entries));
+            if (total == null && over.isEmpty) {
+              return const SizedBox(height: 4);
             }
-            final over = [
-              for (final c in cats)
-                if (!c.isIncome &&
-                    c.monthlyBudget != null &&
-                    (spentByCat[c.id] ?? 0) > c.monthlyBudget!)
-                  (c, (spentByCat[c.id] ?? 0) - c.monthlyBudget!),
-            ];
-
-            if (total == null && over.isEmpty) return const SizedBox(height: 4);
-
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
               child: Column(
                 children: [
                   if (total != null) _totalCard(context, total),
-                  for (final (c, amount) in over)
+                  for (final o in over)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: _warning(context,
-                          '「${c.name}」超出預算 ${formatMoney(amount)}'),
+                          '「${o.category.name}」超出預算 ${formatMoney(o.over)}'),
                     ),
                 ],
               ),
@@ -279,10 +295,13 @@ class _BudgetSectionState extends State<_BudgetSection> {
             BudgetBar(spent: spent, budget: total),
             const SizedBox(height: 8),
             Text(
-              left >= 0 ? '還可以花 ${formatMoney(left)}' : '已超出 ${formatMoney(-left)}',
+              left >= 0
+                  ? '還可以花 ${formatMoney(left)}'
+                  : '已超出 ${formatMoney(-left)}',
               style: TextStyle(
                 fontSize: 12,
-                color: left >= 0 ? scheme.onSurfaceVariant : expenseColor(context),
+                color:
+                    left >= 0 ? scheme.onSurfaceVariant : expenseColor(context),
               ),
             ),
           ],
@@ -313,16 +332,26 @@ class _BudgetSectionState extends State<_BudgetSection> {
 
 /// 同一天的紀錄放在一張卡片裡
 class _DayGroup extends StatelessWidget {
-  const _DayGroup({required this.day, required this.items, required this.onTap});
+  const _DayGroup({
+    required this.day,
+    required this.items,
+    required this.onTapEntry,
+    required this.onTapTransfer,
+    required this.onDelete,
+  });
 
   final DateTime day;
-  final List<EntryView> items;
-  final void Function(EntryView) onTap;
+  final List<LedgerItem> items;
+  final void Function(EntryView) onTapEntry;
+  final void Function(TransferView) onTapTransfer;
+  final void Function(LedgerItem) onDelete;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final net = items.fold<int>(0, (s, v) => s + v.signed);
+    // 當天淨額只算收支，轉帳不影響
+    final net = items.fold<int>(
+        0, (s, it) => it is EntryItem ? s + it.view.signed : s);
     final today = isSameDay(day, DateTime.now());
 
     return Padding(
@@ -352,9 +381,11 @@ class _DayGroup extends StatelessWidget {
               ),
             ),
             const Divider(),
-            for (final v in items)
+            for (final it in items)
               Dismissible(
-                key: ValueKey('entry-${v.entry.id}'),
+                key: ValueKey(it is EntryItem
+                    ? 'entry-${it.sortId}'
+                    : 'transfer-${it.sortId}'),
                 direction: DismissDirection.endToStart,
                 background: Container(
                   color: expenseColor(context).withValues(alpha: 0.85),
@@ -362,9 +393,13 @@ class _DayGroup extends StatelessWidget {
                   padding: const EdgeInsets.only(right: 24),
                   child: const Icon(Icons.delete_rounded, color: Colors.white),
                 ),
-                confirmDismiss: (_) => confirmDialog(context, '刪除這筆紀錄？'),
-                onDismissed: (_) => db.deleteEntry(v.entry.id),
-                child: EntryTile(view: v, onTap: () => onTap(v)),
+                onDismissed: (_) => onDelete(it),
+                child: switch (it) {
+                  EntryItem(:final view) =>
+                    EntryTile(view: view, onTap: () => onTapEntry(view)),
+                  TransferItem(:final view) =>
+                    TransferTile(view: view, onTap: () => onTapTransfer(view)),
+                },
               ),
             const SizedBox(height: 4),
           ],

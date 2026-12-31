@@ -29,6 +29,46 @@ class _DebtsPageState extends State<DebtsPage> {
     );
   }
 
+  /// 標記還清時，問錢進出哪個帳戶，帳戶餘額才會正確
+  Future<void> _toggleSettled(Debt d, bool settled) async {
+    if (!settled) {
+      await db.setDebtSettled(d.id, false);
+      return;
+    }
+    final accounts = await db.watchAccounts().first;
+    if (!mounted) return;
+    int? selected = d.accountId ?? (accounts.isEmpty ? null : accounts.first.id);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text(d.owedToMe ? '錢收到哪個帳戶？' : '從哪個帳戶還錢？'),
+          content: SingleChildScrollView(
+            child: AccountPicker(
+              accounts: accounts,
+              selectedId: selected,
+              noneLabel: '不影響帳戶',
+              onSelected: (id) => setLocal(() => selected = id),
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('取消')),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size(80, 44)),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('已還清'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      await db.setDebtSettled(d.id, true, accountId: selected);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -91,6 +131,7 @@ class _DebtsPageState extends State<DebtsPage> {
                       debts: e.value,
                       onTapDebt: (d) => _openEditor(existing: d),
                       onAdd: () => _openEditor(person: e.key),
+                      onToggleSettled: _toggleSettled,
                     ),
                   ),
             ],
@@ -133,17 +174,7 @@ class _DebtSummary extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.all(22),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(24),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: isDark(context)
-              ? const [Color(0xFF2B2416), Color(0xFF141922)]
-              : const [Color(0xFFFFF3D6), Colors.white],
-        ),
-        border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
-      ),
+      decoration: heroDecoration(context),
       child: Row(
         children: [
           cell('別人欠我', owedToMe, incomeColor(context)),
@@ -160,12 +191,14 @@ class _PersonCard extends StatelessWidget {
     required this.debts,
     required this.onTapDebt,
     required this.onAdd,
+    required this.onToggleSettled,
   });
 
   final String person;
   final List<Debt> debts;
   final void Function(Debt) onTapDebt;
   final VoidCallback onAdd;
+  final void Function(Debt, bool) onToggleSettled;
 
   @override
   Widget build(BuildContext context) {
@@ -210,7 +243,7 @@ class _PersonCard extends StatelessWidget {
               ListTile(
                 leading: Checkbox(
                   value: d.settled,
-                  onChanged: (v) => db.setDebtSettled(d.id, v ?? false),
+                  onChanged: (v) => onToggleSettled(d, v ?? false),
                 ),
                 title: Text(
                   d.owedToMe ? '他欠我' : '我欠他',
@@ -258,6 +291,8 @@ class _EditDebtPageState extends State<EditDebtPage> {
   late final TextEditingController _noteCtrl;
   late bool _owedToMe;
   late DateTime _date;
+  int? _accountId;
+  late final Stream<List<Account>> _accStream = db.watchAccounts();
 
   bool get _isEditing => widget.existing != null;
 
@@ -270,6 +305,7 @@ class _EditDebtPageState extends State<EditDebtPage> {
     _amountCtrl = TextEditingController(text: d?.amount.toString() ?? '');
     _noteCtrl = TextEditingController(text: d?.note ?? '');
     _owedToMe = d?.owedToMe ?? true;
+    _accountId = d?.accountId;
     _date = d?.date ?? DateTime.now();
   }
 
@@ -313,6 +349,7 @@ class _EditDebtPageState extends State<EditDebtPage> {
         owedToMe: _owedToMe,
         date: _date,
         note: Value(note),
+        accountId: Value(_accountId),
       ));
     } else {
       await db.updateDebt(existing.copyWith(
@@ -321,6 +358,7 @@ class _EditDebtPageState extends State<EditDebtPage> {
         owedToMe: _owedToMe,
         date: _date,
         note: Value(note),
+        accountId: Value(_accountId),
       ));
     }
     if (mounted) Navigator.pop(context);
@@ -383,6 +421,26 @@ class _EditDebtPageState extends State<EditDebtPage> {
             ),
           ),
           const SizedBox(height: 8),
+          Text(_owedToMe ? '錢從哪個帳戶借出去？' : '借來的錢進了哪個帳戶？',
+              style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          const SizedBox(height: 10),
+          StreamBuilder<List<Account>>(
+            stream: _accStream,
+            builder: (context, snap) => AccountPicker(
+              accounts: snap.data ?? const <Account>[],
+              selectedId: _accountId,
+              noneLabel: '不影響帳戶',
+              onSelected: (id) => setState(() => _accountId = id),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text('例如幫朋友代墊、已經記成支出的話，選「不影響帳戶」，避免算兩次。',
+              style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant)),
+          const SizedBox(height: 16),
           Card(
             child: ListTile(
               leading: const Icon(Icons.calendar_today_rounded),

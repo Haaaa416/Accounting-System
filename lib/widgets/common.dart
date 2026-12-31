@@ -274,11 +274,21 @@ class AccountPicker extends StatelessWidget {
     required this.accounts,
     required this.selectedId,
     required this.onSelected,
+    this.noneLabel,
+    this.disabledId,
   });
 
   final List<Account> accounts;
   final int? selectedId;
-  final ValueChanged<int> onSelected;
+
+  /// 選「不指定」時會收到 null（只有設定 [noneLabel] 時才會出現這個選項）
+  final ValueChanged<int?> onSelected;
+
+  /// 顯示一個「不指定帳戶」的選項，例如「不影響帳戶」
+  final String? noneLabel;
+
+  /// 不能選的帳戶（轉帳時，轉入不能等於轉出）
+  final int? disabledId;
 
   @override
   Widget build(BuildContext context) {
@@ -287,6 +297,13 @@ class AccountPicker extends StatelessWidget {
       spacing: 8,
       runSpacing: 8,
       children: [
+        if (noneLabel != null)
+          ChoiceChip(
+            label: Text(noneLabel!),
+            selected: selectedId == null,
+            showCheckmark: false,
+            onSelected: (_) => onSelected(null),
+          ),
         for (final a in accounts)
           ChoiceChip(
             avatar: Icon(iconFor(a.icon), color: Color(a.color), size: 18),
@@ -297,9 +314,53 @@ class AccountPicker extends StatelessWidget {
             side: BorderSide(
               color: a.id == selectedId ? Color(a.color) : scheme.outlineVariant,
             ),
-            onSelected: (_) => onSelected(a.id),
+            onSelected:
+                a.id == disabledId ? null : (_) => onSelected(a.id),
           ),
       ],
+    );
+  }
+}
+
+/// 一筆轉帳
+class TransferTile extends StatelessWidget {
+  const TransferTile({
+    super.key,
+    required this.view,
+    this.onTap,
+    this.showDate = false,
+  });
+
+  final TransferView view;
+  final VoidCallback? onTap;
+  final bool showDate;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final t = view.transfer;
+    final note = t.note;
+    final sub = [
+      if (showDate) formatDate(t.date),
+      '${view.from.name} → ${view.to.name}',
+      if (note != null) note,
+    ].join(' · ');
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      leading: Container(
+        width: 40,
+        height: 40,
+        decoration: BoxDecoration(
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(13),
+        ),
+        child: Icon(Icons.swap_horiz_rounded,
+            color: scheme.onSurfaceVariant, size: 22),
+      ),
+      title: const Text('轉帳', style: TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: MoneyText(t.amount, color: scheme.onSurfaceVariant),
+      onTap: onTap,
     );
   }
 }
@@ -458,8 +519,123 @@ Future<({int? value})?> amountDialog(
   );
 }
 
-void showSnack(BuildContext context, String text) {
+void showSnack(
+  BuildContext context,
+  String text, {
+  String? actionLabel,
+  VoidCallback? onAction,
+}) {
   ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(text)));
+    ..showSnackBar(SnackBar(
+      content: Text(text),
+      action: (actionLabel != null && onAction != null)
+          ? SnackBarAction(label: actionLabel, onPressed: onAction)
+          : null,
+    ));
+}
+
+/// 輸入密碼的對話框。[confirm] 為 true 時要輸入兩次（建立密碼用）。
+/// 回傳 null 代表取消；回傳空字串代表「不加密」（只有 [allowEmpty] 時）。
+Future<String?> passwordDialog(
+  BuildContext context, {
+  required String title,
+  String? message,
+  bool confirm = false,
+  bool allowEmpty = false,
+}) {
+  final pw = TextEditingController();
+  final pw2 = TextEditingController();
+  String? error;
+  return showDialog<String>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setLocal) => AlertDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (message != null) ...[
+              Text(message, style: const TextStyle(fontSize: 13)),
+              const SizedBox(height: 12),
+            ],
+            TextField(
+              controller: pw,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '密碼'),
+            ),
+            if (confirm) ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: pw2,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: '再輸入一次'),
+              ),
+            ],
+            if (error != null) ...[
+              const SizedBox(height: 8),
+              Text(error!,
+                  style: TextStyle(
+                      color: Theme.of(ctx).colorScheme.error, fontSize: 13)),
+            ],
+          ],
+        ),
+        actions: [
+          if (allowEmpty)
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, ''),
+              child: const Text('不加密'),
+            ),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: const Size(80, 44)),
+            onPressed: () {
+              if (pw.text.isEmpty) {
+                setLocal(() => error = '請輸入密碼');
+              } else if (confirm && pw.text.length < 8) {
+                setLocal(() => error = '密碼至少 8 個字元');
+              } else if (confirm && pw.text != pw2.text) {
+                setLocal(() => error = '兩次輸入的密碼不一樣');
+              } else {
+                Navigator.pop(ctx, pw.text);
+              }
+            },
+            child: const Text('確定'),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// 執行比較久的工作時，顯示轉圈圈並擋住畫面
+Future<T> withProgress<T>(
+    BuildContext context, String message, Future<T> Function() job) async {
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (ctx) => PopScope(
+      canPop: false,
+      child: AlertDialog(
+        content: Row(
+          children: [
+            const SizedBox(
+                width: 24,
+                height: 24,
+                child: CircularProgressIndicator(strokeWidth: 3)),
+            const SizedBox(width: 16),
+            Expanded(child: Text(message)),
+          ],
+        ),
+      ),
+    ),
+  );
+  try {
+    return await job();
+  } finally {
+    if (context.mounted) Navigator.of(context, rootNavigator: true).pop();
+  }
 }

@@ -1,0 +1,30 @@
+# 防止 Supabase 免費專案因為「7 天沒有活動」被自動暫停：每 3 天呼叫一次資料庫。
+# 用的是公開的 anon key 和只回傳 'ok' 的 ping() 函式，不會讀到任何資料。
+# 注意：GitHub 會停用長時間（約 60 天）沒有任何 commit 的 repo 的排程，
+# 到時候到 Actions 頁面按一下「Enable workflow」就好。
+name: Keep Supabase awake
+
+on:
+  schedule:
+    - cron: "41 2 */3 * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: vars.SUPABASE_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping database
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+        run: |
+          curl --fail --silent --show-error --max-time 30 \
+            -X POST "$SUPABASE_URL/rest/v1/rpc/ping" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}'
+          echo

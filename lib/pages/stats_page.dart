@@ -9,7 +9,9 @@ import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
 
-/// 統計：分類圓餅圖 + 近六個月收支趨勢
+enum _Range { month, year, custom }
+
+/// 統計：分類圓餅圖 + 月份趨勢。可以看單月、整年或自訂區間，也可以只看某個帳戶。
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
 
@@ -18,24 +20,137 @@ class StatsPage extends StatefulWidget {
 }
 
 class _StatsPageState extends State<StatsPage> {
+  _Range _range = _Range.month;
   late DateTime _month;
+  late int _year;
+  DateTimeRange? _custom;
   bool _income = false;
-  late Stream<List<EntryView>> _monthStream;
+  int? _accountId; // null = 全部帳戶
+
+  late Stream<List<EntryView>> _periodStream;
   late Stream<List<EntryView>> _trendStream;
+  late List<DateTime> _trendMonths;
+  late final Stream<List<Account>> _accStream = db.watchAccounts();
 
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
-    _setMonth(DateTime(now.year, now.month), notify: false);
+    _month = DateTime(now.year, now.month);
+    _year = now.year;
+    _reload(notify: false);
   }
 
-  void _setMonth(DateTime m, {bool notify = true}) {
-    _month = m;
-    _monthStream = db.watchEntriesInMonth(m);
+  /// 目前選的區間 [start, end)
+  (DateTime, DateTime) get _period => switch (_range) {
+        _Range.month => (_month, DateTime(_month.year, _month.month + 1)),
+        _Range.year => (DateTime(_year), DateTime(_year + 1)),
+        _Range.custom => (
+            DateTime(_custom!.start.year, _custom!.start.month,
+                _custom!.start.day),
+            DateTime(
+                _custom!.end.year, _custom!.end.month, _custom!.end.day + 1),
+          ),
+      };
+
+  String get _periodLabel => switch (_range) {
+        _Range.month => '${_month.year} 年 ${_month.month} 月',
+        _Range.year => '$_year 年',
+        _Range.custom =>
+          '${formatDate(_custom!.start)} – ${formatDate(_custom!.end)}',
+      };
+
+  void _reload({bool notify = true}) {
+    final (start, end) = _period;
+    _periodStream = db.watchEntriesBetween(start, end);
+
+    switch (_range) {
+      case _Range.month:
+        _trendMonths = [
+          for (var i = 5; i >= 0; i--) DateTime(_month.year, _month.month - i),
+        ];
+      case _Range.year:
+        _trendMonths = [for (var m = 1; m <= 12; m++) DateTime(_year, m)];
+      case _Range.custom:
+        final months = <DateTime>[];
+        var m = DateTime(start.year, start.month);
+        while (m.isBefore(end) && months.length < 24) {
+          months.add(m);
+          m = DateTime(m.year, m.month + 1);
+        }
+        _trendMonths = months;
+    }
+    final first = _trendMonths.first;
+    final last = _trendMonths.last;
     _trendStream = db.watchEntriesBetween(
-        DateTime(m.year, m.month - 5), DateTime(m.year, m.month + 1));
+        first, DateTime(last.year, last.month + 1));
     if (notify) setState(() {});
+  }
+
+  Future<void> _pickCustom() async {
+    final now = DateTime.now();
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+      initialDateRange: _custom ??
+          DateTimeRange(
+              start: DateTime(now.year, now.month), end: DateTime.now()),
+    );
+    if (picked == null) return;
+    _custom = picked;
+    _range = _Range.custom;
+    _reload();
+  }
+
+  List<EntryView> _filter(List<EntryView> items) => items
+      .where((v) => _accountId == null || v.entry.accountId == _accountId)
+      .toList();
+
+  Widget _periodSwitcher() {
+    switch (_range) {
+      case _Range.month:
+        return MonthSwitcher(
+          month: _month,
+          onChanged: (m) {
+            _month = m;
+            _reload();
+          },
+        );
+      case _Range.year:
+        return Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconButton(
+              icon: const Icon(Icons.chevron_left_rounded),
+              onPressed: () {
+                _year--;
+                _reload();
+              },
+            ),
+            Text('$_year 年',
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            IconButton(
+              icon: const Icon(Icons.chevron_right_rounded),
+              onPressed: () {
+                _year++;
+                _reload();
+              },
+            ),
+          ],
+        );
+      case _Range.custom:
+        return Center(
+          child: TextButton.icon(
+            onPressed: _pickCustom,
+            icon: const Icon(Icons.date_range_rounded),
+            label: Text(_periodLabel,
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          ),
+        );
+    }
   }
 
   @override
@@ -45,7 +160,65 @@ class _StatsPageState extends State<StatsPage> {
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          MonthSwitcher(month: _month, onChanged: _setMonth),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: SegmentedButton<_Range>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: _Range.month, label: Text('月')),
+                ButtonSegment(value: _Range.year, label: Text('年')),
+                ButtonSegment(value: _Range.custom, label: Text('自訂')),
+              ],
+              selected: {_range},
+              onSelectionChanged: (s) {
+                if (s.first == _Range.custom) {
+                  _pickCustom();
+                } else {
+                  _range = s.first;
+                  _reload();
+                }
+              },
+            ),
+          ),
+          _periodSwitcher(),
+          // 帳戶篩選
+          StreamBuilder<List<Account>>(
+            stream: _accStream,
+            builder: (context, snap) {
+              final accounts = snap.data ?? const <Account>[];
+              if (accounts.length < 2) return const SizedBox.shrink();
+              return SizedBox(
+                height: 44,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: const Text('全部帳戶'),
+                        selected: _accountId == null,
+                        showCheckmark: false,
+                        onSelected: (_) => setState(() => _accountId = null),
+                      ),
+                    ),
+                    for (final a in accounts)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(a.name),
+                          selected: _accountId == a.id,
+                          showCheckmark: false,
+                          onSelected: (_) =>
+                              setState(() => _accountId = a.id),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 8),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: SegmentedButton<bool>(
@@ -62,10 +235,10 @@ class _StatsPageState extends State<StatsPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: StreamBuilder<List<EntryView>>(
-              stream: _monthStream,
+              stream: _periodStream,
               builder: (context, snap) => _BreakdownCard(
                 income: _income,
-                items: (snap.data ?? const <EntryView>[])
+                items: _filter(snap.data ?? const <EntryView>[])
                     .where((v) => v.isIncome == _income)
                     .toList(),
               ),
@@ -77,8 +250,13 @@ class _StatsPageState extends State<StatsPage> {
             child: StreamBuilder<List<EntryView>>(
               stream: _trendStream,
               builder: (context, snap) => _TrendCard(
-                month: _month,
-                items: snap.data ?? const <EntryView>[],
+                title: switch (_range) {
+                  _Range.month => '近六個月',
+                  _Range.year => '$_year 年每月',
+                  _Range.custom => '區間內每月',
+                },
+                months: _trendMonths,
+                items: _filter(snap.data ?? const <EntryView>[]),
               ),
             ),
           ),
@@ -211,9 +389,14 @@ class _BreakdownCard extends StatelessWidget {
 
 /// 近六個月收入／支出長條圖
 class _TrendCard extends StatelessWidget {
-  const _TrendCard({required this.month, required this.items});
+  const _TrendCard({
+    required this.title,
+    required this.months,
+    required this.items,
+  });
 
-  final DateTime month;
+  final String title;
+  final List<DateTime> months;
   final List<EntryView> items;
 
   @override
@@ -222,11 +405,9 @@ class _TrendCard extends StatelessWidget {
     final inc = incomeColor(context);
     final exp = expenseColor(context);
 
-    final months = [
-      for (var i = 5; i >= 0; i--) DateTime(month.year, month.month - i),
-    ];
-    final incomes = List<int>.filled(6, 0);
-    final expenses = List<int>.filled(6, 0);
+    final n = months.length;
+    final incomes = List<int>.filled(n, 0);
+    final expenses = List<int>.filled(n, 0);
     for (final v in items) {
       final d = v.entry.date;
       final i = months.indexWhere((m) => m.year == d.year && m.month == d.month);
@@ -241,7 +422,8 @@ class _TrendCard extends StatelessWidget {
         [...incomes, ...expenses].fold<int>(0, (a, b) => math.max(a, b));
     final maxY = maxValue == 0 ? 1.0 : maxValue * 1.15;
 
-    final avgExpense = expenses.fold<int>(0, (a, b) => a + b) ~/ 6;
+    final double rodWidth = n > 8 ? 6 : 10;
+    final avgExpense = n == 0 ? 0 : expenses.fold<int>(0, (a, b) => a + b) ~/ n;
 
     Widget legend(Color c, String text) => Row(
           mainAxisSize: MainAxisSize.min,
@@ -266,10 +448,10 @@ class _TrendCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                const Expanded(
-                  child: Text('近六個月',
-                      style:
-                          TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                Expanded(
+                  child: Text(title,
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w700, fontSize: 16)),
                 ),
                 legend(inc, '收入'),
                 const SizedBox(width: 14),
@@ -325,7 +507,7 @@ class _TrendCard extends StatelessWidget {
                     ),
                   ),
                   barGroups: [
-                    for (var i = 0; i < 6; i++)
+                    for (var i = 0; i < n; i++)
                       BarChartGroupData(
                         x: i,
                         barsSpace: 4,
@@ -333,14 +515,14 @@ class _TrendCard extends StatelessWidget {
                           BarChartRodData(
                             toY: incomes[i].toDouble(),
                             color: inc,
-                            width: 10,
+                            width: rodWidth,
                             borderRadius: const BorderRadius.vertical(
                                 top: Radius.circular(4)),
                           ),
                           BarChartRodData(
                             toY: expenses[i].toDouble(),
                             color: exp,
-                            width: 10,
+                            width: rodWidth,
                             borderRadius: const BorderRadius.vertical(
                                 top: Radius.circular(4)),
                           ),

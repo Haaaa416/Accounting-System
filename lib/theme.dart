@@ -31,6 +31,19 @@ TextStyle moneyStyle(double size, FontWeight weight, Color color) => TextStyle(
       fontFeatures: const [FontFeature.tabularFigures()],
     );
 
+/// 重點卡片（首頁、帳戶、欠款最上方那張）的漸層外框
+BoxDecoration heroDecoration(BuildContext context) => BoxDecoration(
+      borderRadius: BorderRadius.circular(24),
+      gradient: LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: isDark(context)
+            ? const [Color(0xFF2B2416), Color(0xFF141922)]
+            : const [Color(0xFFFFF3D6), Colors.white],
+      ),
+      border: Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
+    );
+
 ThemeData buildTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
 

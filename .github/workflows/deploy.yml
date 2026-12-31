@@ -1,3 +1,4 @@
+# push 到 main 時：先跑分析和測試，通過才建置並部署到 GitHub Pages
 name: Deploy web to GitHub Pages
 
 on:
@@ -7,32 +8,56 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: 3.50.0
           cache: true
+      - name: 安裝 SQLite（資料庫測試需要）
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
       - run: flutter pub get
       - run: dart run build_runner build --delete-conflicting-outputs
-      - run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
-      - uses: actions/upload-pages-artifact@v3
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test
+      - name: 建置網頁版
+        # Supabase 的網址和 anon key 放在 repo 的 Settings → Secrets and variables → Actions → Variables。
+        # 沒設定的話照樣可以建置，只是 App 沒有登入功能。
+        # 用環境變數傳入，不直接把 ${{ }} 寫進指令，避免指令注入。
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          BASE_HREF: /${{ github.event.repository.name }}/
+        run: >-
+          flutter build web --release
+          --base-href "$BASE_HREF"
+          --dart-define=SUPABASE_URL="$SUPABASE_URL"
+          --dart-define=SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+      - name: 確認 Web 版需要的資料庫檔案存在
+        run: test -f build/web/sqlite3.wasm && test -f build/web/drift_worker.js
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: build/web
 
   deploy:
     needs: build
     runs-on: ubuntu-latest
+    # 只有部署這一步需要寫入 Pages 的權限
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

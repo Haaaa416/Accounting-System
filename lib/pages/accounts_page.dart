@@ -49,18 +49,7 @@ class _AccountsPageState extends State<AccountsPage> {
             children: [
               Container(
                 padding: const EdgeInsets.all(22),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(24),
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: isDark(context)
-                        ? const [Color(0xFF2B2416), Color(0xFF141922)]
-                        : const [Color(0xFFFFF3D6), Colors.white],
-                  ),
-                  border:
-                      Border.all(color: AppColors.gold.withValues(alpha: 0.28)),
-                ),
+                decoration: heroDecoration(context),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -199,7 +188,7 @@ class _EditAccountPageState extends State<EditAccountPage> {
     if (ok) {
       Navigator.pop(context);
     } else {
-      showSnack(context, '這個帳戶已經有紀錄在使用，無法刪除');
+      showSnack(context, '這個帳戶已經有收支、轉帳、欠款或固定收支在使用，無法刪除');
     }
   }
 
@@ -237,7 +226,8 @@ class _EditAccountPageState extends State<EditAccountPage> {
             decoration: const InputDecoration(
               labelText: '初始金額',
               prefixText: '\$ ',
-              helperText: '開始記帳前帳戶裡原本有多少錢；信用卡欠款可以填負數',
+              helperText: '開始記帳前帳戶裡原本有多少錢；信用卡欠款填負數。\n繳卡費請用「轉帳」（銀行 → 信用卡），不要記成支出。',
+              helperMaxLines: 3,
             ),
           ),
           const SizedBox(height: 24),

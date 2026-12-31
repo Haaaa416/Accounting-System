@@ -29,30 +29,51 @@ class _CategoriesPageState extends State<CategoriesPage> {
 
   Widget _list(List<TxCategory> cats) {
     if (cats.isEmpty) return const EmptyHint('沒有分類');
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 110),
-      children: [
-        Card(
-          child: Column(
-            children: [
-              for (var i = 0; i < cats.length; i++) ...[
-                if (i > 0) const Divider(indent: 72),
-                ListTile(
-                  leading:
-                      CategoryAvatar(icon: cats[i].icon, color: cats[i].color),
-                  title: Text(cats[i].name,
-                      style: const TextStyle(fontWeight: FontWeight.w600)),
-                  subtitle: cats[i].monthlyBudget == null
-                      ? null
-                      : Text('每月預算 ${formatMoney(cats[i].monthlyBudget!)}'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => _openEditor(existing: cats[i]),
-                ),
-              ],
-            ],
-          ),
+    return ReorderableListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 110),
+      buildDefaultDragHandles: false,
+      itemCount: cats.length,
+      header: Padding(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 8),
+        child: Text(
+          '按住右邊的 ≡ 拖曳可以調整順序，記帳時的分類也會照這個順序。',
+          style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
-      ],
+      ),
+      onReorder: (oldIndex, newIndex) {
+        if (newIndex > oldIndex) newIndex--;
+        final ids = [for (final c in cats) c.id];
+        final moved = ids.removeAt(oldIndex);
+        ids.insert(newIndex, moved);
+        db.reorderCategories(ids);
+      },
+      itemBuilder: (context, i) {
+        final c = cats[i];
+        return Padding(
+          key: ValueKey('cat-${c.id}'),
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Card(
+            child: ListTile(
+              leading: CategoryAvatar(icon: c.icon, color: c.color),
+              title: Text(c.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: c.monthlyBudget == null
+                  ? null
+                  : Text('每月預算 ${formatMoney(c.monthlyBudget!)}'),
+              trailing: ReorderableDragStartListener(
+                index: i,
+                child: const Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Icon(Icons.drag_handle_rounded),
+                ),
+              ),
+              onTap: () => _openEditor(existing: c),
+            ),
+          ),
+        );
+      },
     );
   }
 

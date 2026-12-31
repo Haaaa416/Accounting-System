@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../app_state.dart';
 import '../data/database.dart';
+import '../logic/budget.dart';
 import '../theme.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
@@ -51,13 +52,8 @@ class _BudgetPageState extends State<BudgetPage> {
               }
               final total = int.tryParse(totalSnap.data ?? '');
               final cats = catSnap.data!.where((c) => !c.isIncome).toList();
-              final spentByCat = <int, int>{};
-              var spentAll = 0;
-              for (final v in entrySnap.data!.where((v) => !v.isIncome)) {
-                spentByCat[v.category.id] =
-                    (spentByCat[v.category.id] ?? 0) + v.entry.amount;
-                spentAll += v.entry.amount;
-              }
+              final spentByCat = spentByCategory(entrySnap.data!);
+              final spentAll = totalExpense(entrySnap.data!);
 
               return ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),

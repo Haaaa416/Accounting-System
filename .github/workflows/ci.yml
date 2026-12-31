@@ -1,0 +1,67 @@
+# 每次 push 或開 PR 都會檢查：程式碼分析 + 測試
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# 預設只給讀取權限（最小權限原則）
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.50.0
+          cache: true
+      - name: 安裝 SQLite（資料庫測試需要）
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
+      - run: flutter pub get
+      - name: 產生資料庫程式碼
+        run: dart run build_runner build --delete-conflicting-outputs
+      - name: 程式碼分析
+        run: flutter analyze --no-fatal-infos
+      - name: 測試
+        run: flutter test
+
+  # Supabase 權限設定的測試：在真的 PostgreSQL 上執行 supabase/migrations，
+  # 確認「看不到別人的資料」「管理員看不到帳目」這些規則真的有效
+  database-policies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: 執行 SQL 權限測試
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: postgres
+        run: ./supabase/tests/run_tests.sh
+
